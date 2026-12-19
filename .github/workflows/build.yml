@@ -1,0 +1,72 @@
+name: Сборка Highlight.exe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Установка зависимостей
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Сборка программы
+        run: pyinstaller --noconfirm highlight.spec
+
+      - name: Добавляю ffmpeg и настройки
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp
+          New-Item -ItemType Directory -Force dist/Highlight/ffmpeg | Out-Null
+          $bin = Get-ChildItem ffmpeg-tmp -Directory | Select-Object -First 1
+          Copy-Item "$($bin.FullName)/bin/ffmpeg.exe" dist/Highlight/ffmpeg/
+          Copy-Item "$($bin.FullName)/bin/ffprobe.exe" dist/Highlight/ffmpeg/
+          Copy-Item .env.example dist/Highlight/settings.env
+          Copy-Item README_WINDOWS.txt dist/Highlight/README.txt
+
+      - name: Проверка - программа запускается и отдаёт страницу
+        shell: pwsh
+        env:
+          HIGHLIGHT_NO_BROWSER: "1"
+        run: |
+          $p = Start-Process -FilePath "dist/Highlight/Highlight.exe" -PassThru -RedirectStandardOutput smoke.log -RedirectStandardError smoke.err
+          $ok = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 1
+            try {
+              $page = Invoke-WebRequest -Uri "http://127.0.0.1:8000/" -UseBasicParsing
+              $cfg = Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/config"
+              $ok = $true
+              break
+            } catch {}
+          }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Get-Content smoke.log, smoke.err -ErrorAction SilentlyContinue | Select-Object -Last 40
+          if (-not $ok) { throw "Программа не запустилась, лог выше" }
+          if ($page.Content -notmatch "app.js") { throw "Главная страница пустая" }
+          Write-Host "Программа запускается, страница открывается"
+
+      - name: Проверка - библиотеки, ffmpeg и субтитры
+        run: dist/Highlight/Highlight.exe --selftest
+
+      - name: Проверка - расшифровка речи (скачивает маленькую модель)
+        run: dist/Highlight/Highlight.exe --selftest --with-whisper
+
+      - name: Убираю временные файлы проверок
+        shell: pwsh
+        run: Remove-Item dist/Highlight/data -Recurse -Force -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Highlight-Windows
+          path: dist/Highlight
