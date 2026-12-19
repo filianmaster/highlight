@@ -1,0 +1,6 @@
+fastapi>=0.115.2
+uvicorn[standard]>=0.30
+faster-whisper>=1.1.0
+yt-dlp
+anthropic>=0.40
+numpy
